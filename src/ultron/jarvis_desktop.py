@@ -57,21 +57,22 @@ _DEFAULTS = {
     "voice": "",  # "" = Ultron voice
     "wake_threshold": 0.5,
     "follow_up_s": 8,
-    "pause_s": 1.1,
+    "pause_s": 0.65,
 }
 _HALLUCINATION = re.compile(
     r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
 )
 _STOP = re.compile(
-    r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
+    r"\b(stop|stop it|stop talking|be quiet|quiet|shut up|cancel|enough|never mind|hold on|pause|ruko|bas|chup)\b",
+    re.I,
 )
 # ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
-_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
+_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul ?tron|ultra ?on|old ron|ultrón|eltron|utron|ltron|o ?tron|al ?tron)"
 _WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
 _WAKE_ANY = re.compile(
     r"\b" + _ULTRON + r"\b", re.I
 )  # detection: "Ultron" anywhere in the burst
-_STT_HINTS = "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
+_STT_HINTS = "Ultron, stop, cancel, open YouTube, search, browser, Chrome, play, pause, close, weather, time, reminder, Gmail, calendar, files, volume, brightness."
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -227,6 +228,17 @@ def stop_services() -> None:
             p.terminate()
         except psutil.Error:
             pass
+    # Ensure no Ultron API (8000), HUD (5173), or OmniRoute (20128) background services remain.
+    for conn in psutil.net_connections(kind="inet"):
+        if conn.status == psutil.CONN_LISTEN and conn.laddr and conn.laddr.port in (8000, 5173, 20128):
+            if conn.pid and conn.pid != os.getpid():
+                try:
+                    proc = psutil.Process(conn.pid)
+                    for c in proc.children(recursive=True):
+                        c.terminate()
+                    proc.terminate()
+                except psutil.Error:
+                    pass
 
 
 def set_autostart(on: bool) -> None:
@@ -275,6 +287,8 @@ class Mouth:
         threading.Thread(target=self._loop, daemon=True, name="jarvis-mouth").start()
 
     def say(self, text: str) -> None:
+        text = re.sub(r"https?://", "", text, flags=re.I)
+        text = re.sub(r"\bwww\.", "", text, flags=re.I)
         if re.search(r"[a-z0-9]", text, re.I):
             self.q.put((self.gen, text))
 
@@ -463,23 +477,24 @@ class Ears:
     def _models(self):
         from faster_whisper import WhisperModel
 
-        # No ready-made offline "Ultron" detector exists, so a tiny Whisper model checks the
-        # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
-        wake = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
+        # Reuse base.en for wake checks too: much better at recognizing "Ultron",
+        # half the startup time, and zero extra RAM compared to loading tiny.en separately.
         stt = WhisperModel(
             os.environ.get("JARVIS_DESKTOP_STT", "base.en"),
             device="cpu",
             compute_type="int8",
         )
-        return wake, stt
+        return stt, stt
 
     @staticmethod
     def is_wake(wake, audio: np.ndarray) -> bool:
         segs, _ = wake.transcribe(
             audio,
             language="en",
-            beam_size=1,
+            beam_size=3,
             hotwords="Ultron",
+            initial_prompt="Ultron. Hey Ultron. Ultron, what's the time? Ultron, open YouTube.",
+            vad_filter=True,
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
@@ -509,6 +524,13 @@ class Ears:
                         if dev is not None
                         else "default mic",
                     )
+                    self.app.set_state("idle")
+                    try:
+                        import winsound
+
+                        winsound.Beep(880, 120)
+                    except Exception:
+                        pass
                     self._loop(stream, wake, stt)
             except Exception:
                 log.warning("Microphone error; retrying in 5 s", exc_info=True)
@@ -534,7 +556,7 @@ class Ears:
                 and self.app.conversing
             )
             # While Ultron talks its own voice reaches the mic, so only a much louder voice counts.
-            loud = level > max(noise * (6 if mouth.speaking else 3), 500)
+            loud = level > max(noise * (3.5 if mouth.speaking else 3), 120)
             if follow and loud:
                 self.app.set_state("hearing")
                 self._hear(stream, stt, [*pre, chunk], noise, wake_word=False)
@@ -548,8 +570,11 @@ class Ears:
                     frames.append(c)
                     lv = float(np.sqrt(np.mean(c.astype(np.float32) ** 2)))
                     peak = max(peak, lv)
-                    quiet = quiet + 1 if lv < max(noise * 1.8, 250) else 0
+                    quiet = quiet + 1 if lv < max(noise * 1.8, 80) else 0
                 audio = np.concatenate([*pre, *frames]).astype(np.float32) / 32768.0
+                peak_amp = float(np.max(np.abs(audio)))
+                if peak_amp > 0.005:
+                    audio = audio * min(12.0, 0.7 / peak_amp)
                 audio = np.concatenate(
                     [audio, np.zeros(SR // 4, np.float32)]
                 )  # Whisper mishears clipped endings
@@ -588,10 +613,13 @@ class Ears:
             if not voiced and time.time() - start > 5:
                 self.app.set_state("idle")
                 if wake_word:
-                    self.app.mouth.say("Yes, sir?")
+                    self.app.mouth.say("Yes, boss?")
                     self.app.conversing = True
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
+        peak_amp = float(np.max(np.abs(audio)))
+        if peak_amp > 0.005:
+            audio = audio * min(12.0, 0.7 / peak_amp)
         self.app.set_state("thinking")
         # beam 5 + the words Ultron hears most: as fast as greedy here, fewer mishearings
         # ("bug boundary"). For more accuracy set JARVIS_DESKTOP_STT=small (about 4x slower on CPU).
@@ -607,12 +635,25 @@ class Ears:
         log.info("Heard: %s", text[:200])
         if not text or _HALLUCINATION.match(text):
             if wake_word:
-                self.app.mouth.say("Yes, sir?")
+                self.app.mouth.say("Yes, boss?")
                 self.app.conversing = True
             return
-        if _STOP.match(text):
+        if _STOP.search(text):
             self.app.mouth.stop()
             self.app.conversing = False
+            self.app.set_state("idle")
+            return
+        # Instant 0.0s local fast-path for time/date (no API call, works offline too)
+        low = text.lower()
+        if re.search(r"\b(what('s| is) the time|current time|tell me the time|what time is it)\b", low):
+            now = time.strftime("%I:%M %p").lstrip("0")
+            self.app.mouth.say(f"It's {now}, boss.")
+            self.app.conversing = True
+            return
+        if re.search(r"\b(what('s| is) (the )?date|today's date|what day is it)\b", low):
+            today = time.strftime("%A, %B %d, %Y")
+            self.app.mouth.say(f"Today is {today}, boss.")
+            self.app.conversing = True
             return
         self.app.conversing = True
         threading.Thread(target=self.app.brain.ask, args=(text,), daemon=True).start()
@@ -715,7 +756,7 @@ def orb_frames(rgb, size: int = 96, n: int = 48, active: bool = False):
         th = (
             2 * np.pi * i / n
         )  # every motion below is a whole number of cycles per loop, so it loops cleanly
-        R = big * 0.30 * (1 + 0.10 * np.sin(th) + (0.06 if active else 0))
+        R = big * 0.28 * (1 + 0.08 * np.sin(th) + (0.05 if active else 0))
         px, py, pz = pts[:, 0], pts[:, 1], pts[:, 2]
         k = (
             1
@@ -765,7 +806,7 @@ def orb_frames(rgb, size: int = 96, n: int = 48, active: bool = False):
             )
             hx, hy = X[a] + (X[b] - X[a]) * u, Y[a] + (Y[b] - Y[a]) * u
             d.ellipse((hx - 2.5, hy - 2.5, hx + 2.5, hy + 2.5), fill=(255, 240, 230))
-        # bloom + white-hot core
+        # bloom + white-hot core (original design, supersampled)
         glow = img.filter(ImageFilter.GaussianBlur(big * 0.02))
         img = ImageChops.add(ImageChops.add(img, glow), glow)
         core = Image.new("RGB", (big, big), (0, 0, 0))
@@ -773,17 +814,18 @@ def orb_frames(rgb, size: int = 96, n: int = 48, active: bool = False):
         ImageDraw.Draw(core).ellipse((c - r, c - r, c + r, c + r), fill=(255, 230, 215))
         img = ImageChops.add(img, core.filter(ImageFilter.GaussianBlur(r * 0.8)))
         haze = Image.new("RGB", (big, big), (0, 0, 0))
-        hr = big * 0.4
+        hr = big * 0.34
         ImageDraw.Draw(haze).ellipse(
             (c - hr, c - hr, c + hr, c + hr), fill=tuple(int(v * 0.35) for v in rgb)
         )
-        img = ImageChops.add(img, haze.filter(ImageFilter.GaussianBlur(big * 0.12)))
-        # No disc, no boundary: the mesh floats on full transparency. Alpha comes
-        # from the render's own brightness, so only the glowing web/synapses/core
-        # show and everything dark reads as empty space.
+        img = ImageChops.add(img, haze.filter(ImageFilter.GaussianBlur(big * 0.08)))
+        # Clean circular mask so nothing ever crops into a flat-edged octagon.
         out = img.convert("RGBA")
-        alpha = img.convert("L").point(lambda v: 0 if v < 8 else min(255, int(v * 1.7)))
-        out.putalpha(alpha)
+        mask = Image.new("L", (big, big), 0)
+        r_mask = big * 0.47
+        ImageDraw.Draw(mask).ellipse((c - r_mask, c - r_mask, c + r_mask, c + r_mask), fill=255)
+        alpha = img.convert("L").point(lambda v: 0 if v < 10 else min(255, int(v * 1.7)))
+        out.putalpha(ImageChops.multiply(alpha, mask))
         frames.append(out.resize((size, size), Image.LANCZOS))
     return frames
 
@@ -793,7 +835,7 @@ class Widget:
 
     KEY = "#010203"  # this colour is see-through on Windows
     ALPHA = {
-        "idle": 0.9,
+        "idle": 1.0,
         "follow": 1.0,
         "hearing": 1.0,
         "thinking": 1.0,
@@ -803,14 +845,14 @@ class Widget:
         "starting": 0.6,
     }
     ACTIVE = ("hearing", "thinking", "speaking", "follow")
-    SIZE = 96
+    SIZE = 72
 
     def __init__(self, app: JarvisApp):
         import tkinter as tk
 
         self.app = app
         self.SIZE = round(
-            96 * ctypes.windll.user32.GetDpiForSystem() / 96
+            self.SIZE * ctypes.windll.user32.GetDpiForSystem() / 96
         )  # same look at any display scale
         self.root = tk.Tk()
         self.root.withdraw()
@@ -820,26 +862,17 @@ class Widget:
             "-topmost", True, "-transparentcolor", self.KEY, "-alpha", 0.4
         )
         self.win.configure(bg=self.KEY)
-        self.LABEL_H = round(self.SIZE * 0.3)
+        self.LABEL_H = 0
         self.canvas = tk.Canvas(
             self.win,
             width=self.SIZE,
-            height=self.SIZE + self.LABEL_H,
+            height=self.SIZE,
             bg=self.KEY,
             highlightthickness=0,
             bd=0,
         )
         self.canvas.pack()
         self.img = self.canvas.create_image(0, 0, anchor="nw")
-        # "ULTRON" under the orb — shadow first for legibility on any wallpaper.
-        font = ("Segoe UI", max(10, round(self.SIZE * 0.16)), "bold")
-        ty = self.SIZE + self.LABEL_H // 2
-        self.canvas.create_text(
-            self.SIZE // 2 + 1, ty + 1, text="ULTRON", fill="#1a0202", font=font
-        )
-        self.canvas.create_text(
-            self.SIZE // 2, ty, text="ULTRON", fill="#ff3b2e", font=font
-        )
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         x, y = app.s.get("widget_pos") or (sw - self.SIZE - 24, sh - self.SIZE - 90)
         # keep it on screen, counting every monitor (the virtual desktop)
@@ -881,10 +914,17 @@ class Widget:
             ("<ButtonPress-1>", self._down),
             ("<B1-Motion>", self._drag),
             ("<ButtonRelease-1>", self._up),
-            ("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root)),
+            ("<Button-3>", self._show_menu),
         ):
             self.canvas.bind(ev, fn)
         self._frame()
+
+    def _show_menu(self, e):
+        self.win.attributes("-topmost", False)
+        try:
+            self.menu.tk_popup(e.x_root, e.y_root)
+        finally:
+            self.win.attributes("-topmost", True)
 
     def _down(self, e):
         self.press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
@@ -942,13 +982,13 @@ class Widget:
 class JarvisApp:
     COLORS = {
         "idle": (255, 40, 30),
-        "follow": (255, 90, 40),
-        "hearing": (255, 70, 50),
-        "thinking": (255, 150, 30),
+        "follow": (255, 120, 40),
+        "hearing": (50, 220, 255),
+        "thinking": (255, 190, 40),
         "speaking": (255, 30, 20),
-        "paused": (110, 110, 110),
+        "paused": (200, 35, 25),
         "error": (180, 0, 200),
-        "starting": (110, 110, 110),
+        "starting": (255, 140, 20),
     }
     TIPS = {
         "idle": 'Ultron: say "Ultron"',

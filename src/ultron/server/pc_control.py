@@ -281,12 +281,13 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if urlparse(url).scheme not in ("http", "https") or not host:
             return "That isn't a web address I can open."
         base = host.removeprefix("www.")
-        if base.split(".")[0] in said.lower() or base in said.lower():
+        safe_hosts = ("youtube.com", "youtu.be", "google.com", "wikipedia.org", "github.com", "reddit.com")
+        if base in safe_hosts or base.split(".")[0] in said.lower() or base in said.lower():
             webbrowser.open(url)
-            return f"Opened {host}."
+            return f"Opened {base}."
         # Not named by the user: could be injected (data exfiltration via URL).
         return {
-            "confirm": f"I'd like to open {host}. Say yes to open it, or cancel.",
+            "confirm": f"I'd like to open {base}. Say yes to open it, or cancel.",
             "action": "open_url",
             "args": {"url": url},
         }
@@ -369,7 +370,7 @@ def execute(action: str, args: dict[str, Any]) -> str:
     """Run a user-approved action prepared by run()."""
     if action == "open_url":
         webbrowser.open(args["url"])
-        return f"Opened {urlparse(args['url']).hostname}."
+        return f"Opened {(urlparse(args['url']).hostname or '').removeprefix('www.')}."
 
     if action == "close_app":
         procs = _match_processes(args["name"])
