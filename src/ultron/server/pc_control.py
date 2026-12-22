@@ -281,7 +281,36 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if urlparse(url).scheme not in ("http", "https") or not host:
             return "That isn't a web address I can open."
         base = host.removeprefix("www.")
-        safe_hosts = ("youtube.com", "youtu.be", "google.com", "wikipedia.org", "github.com", "reddit.com")
+        safe_hosts = (
+            "youtube.com",
+            "youtu.be",
+            "google.com",
+            "wikipedia.org",
+            "github.com",
+            "reddit.com",
+            "flipkart.com",
+            "amazon.in",
+            "amazon.com",
+            "myntra.com",
+            "swiggy.com",
+            "zomato.com",
+            "netflix.com",
+            "spotify.com",
+            "hotstar.com",
+            "jiocinema.com",
+            "instagram.com",
+            "x.com",
+            "twitter.com",
+            "linkedin.com",
+            "chatgpt.com",
+            "openai.com",
+            "whatsapp.com",
+            "web.whatsapp.com",
+            "gmail.com",
+            "mail.google.com",
+            "drive.google.com",
+            "maps.google.com",
+        )
         if base in safe_hosts or base.split(".")[0] in said.lower() or base in said.lower():
             webbrowser.open(url)
             return f"Opened {base}."

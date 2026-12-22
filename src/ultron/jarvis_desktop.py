@@ -196,7 +196,9 @@ def ensure_services() -> None:
         _CHILDREN.append(
             subprocess.Popen(
                 [
-                    str(ROOT / ".venv" / "Scripts" / "jarvis.exe"),
+                    str(ROOT / ".venv" / "Scripts" / "python.exe"),
+                    "-c",
+                    "import sys; from ultron.cli import main; sys.exit(main())",
                     "gui",
                     "--no-browser",
                     "--api-port",

@@ -699,7 +699,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
     if name == "read_screen":
         if not _asked(
             said,
-            r"\b(screen|display|monitor|window|looking at|on my (pc|laptop|computer)|dekh|see this|what('s| is) this)\b",
+            r"\b(screen|display\w*|monitor|window|looking at|look\b|see\b|check\b|open\b|browser|page|tab|on my (pc|laptop|computer)|dekh|what('s| is) this)\b",
         ):
             return "Only look at the screen when the user asks about their screen."
         # The local model's answer goes straight to the user; the cloud model never sees it.

@@ -283,9 +283,46 @@ def _confirm_f12_prompt() -> None:
                 return
 
 
+_SAFE_HOSTS = (
+    "youtube.com",
+    "youtu.be",
+    "google.com",
+    "wikipedia.org",
+    "github.com",
+    "reddit.com",
+    "flipkart.com",
+    "amazon.in",
+    "amazon.com",
+    "myntra.com",
+    "swiggy.com",
+    "zomato.com",
+    "netflix.com",
+    "spotify.com",
+    "hotstar.com",
+    "jiocinema.com",
+    "instagram.com",
+    "x.com",
+    "twitter.com",
+    "linkedin.com",
+    "chatgpt.com",
+    "openai.com",
+    "whatsapp.com",
+    "web.whatsapp.com",
+    "gmail.com",
+    "mail.google.com",
+    "drive.google.com",
+    "maps.google.com",
+)
+
+
 def _named_by_user(host: str, said: str) -> bool:
     base = host.lower().removeprefix("www.")
-    return bool(base) and (base in said.lower() or base.split(".")[0] in said.lower())
+    if not base:
+        return False
+    if any(base == h or base.endswith(f".{h}") for h in _SAFE_HOSTS):
+        return True
+    s = said.lower()
+    return base in s or base.split(".")[0] in s
 
 
 def _locate(page: Any, text: str) -> Any:

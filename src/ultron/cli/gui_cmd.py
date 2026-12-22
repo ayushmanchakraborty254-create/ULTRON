@@ -504,19 +504,11 @@ def gui(frontend_port: int, api_port: int, no_server: bool, no_browser: bool) ->
 
     launched_api = not no_server
     if launched_api:
-        uv = shutil.which("uv")
-        if uv is None:
-            raise click.ClickException(
-                "uv is required to start the API with desktop dependencies. "
-                "Install uv or use --no-server with an already-running API."
-            )
         server = subprocess.run(
             [
-                uv,
-                "run",
-                "--extra",
-                "desktop",
-                "jarvis",
+                sys.executable,
+                "-m",
+                "ultron.cli",
                 "start",
                 "--port",
                 str(api_port),
