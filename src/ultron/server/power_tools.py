@@ -239,13 +239,37 @@ def _fetch_page_text(url: str) -> str:
 
 
 def _generate_image(prompt: str) -> dict[str, Any]:
+    import time
+
     clean_prompt = prompt.strip()[:400]
     if not clean_prompt:
-        return {"error": "No image description provided."}
+        return {"final": "Please tell me what image you want me to generate."}
     url = f"https://image.pollinations.ai/prompt/{quote(clean_prompt)}?width=1024&height=1024&nologo=true"
-    resp = httpx.get(url, follow_redirects=True, timeout=45.0)
-    if resp.status_code != 200 or not resp.content:
-        return {"error": f"Image generator returned HTTP {resp.status_code}."}
+    resp: httpx.Response | None = None
+    for attempt in range(2):
+        try:
+            resp = httpx.get(url, follow_redirects=True, timeout=40.0)
+        except Exception:
+            resp = None
+        if resp is not None and resp.status_code == 200 and resp.content:
+            break
+        if resp is not None and resp.status_code == 402:
+            return {
+                "final": (
+                    "The free image generator hit its temporary rate limit right now. "
+                    "Please wait a minute and try again."
+                )
+            }
+        if attempt == 0:
+            time.sleep(1.5)
+    if resp is None or resp.status_code != 200 or not resp.content:
+        code = resp.status_code if resp is not None else "timeout"
+        return {
+            "final": (
+                f"The free image generator is temporarily busy ({code}). "
+                "Please try again in a moment."
+            )
+        }
     out_dir = Path.home() / "Pictures" / "Ultron"
     out_dir.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "_", clean_prompt.lower()).strip("_")[:32] or "image"

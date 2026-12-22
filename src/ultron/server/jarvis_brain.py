@@ -371,8 +371,136 @@ def _modules() -> tuple[Any, ...]:
     return pc_control, browser_control, desktop_control, assistant_tools, power_tools
 
 
-def _tools() -> list[dict[str, Any]]:
-    return TOOLS + [t for m in _modules() for t in m.TOOLS]
+def _last_user_text(messages: list[dict[str, Any]] | None) -> str:
+    if not messages:
+        return ""
+    for msg in reversed(messages):
+        if msg.get("role") == "user":
+            content = msg.get("content", "")
+            return content.lower() if isinstance(content, str) else ""
+    return ""
+
+
+def _tools(messages: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Return only configured and context-relevant tools so small/fast models
+    don't get overwhelmed by 40+ tool schemas on every turn."""
+    all_tools = TOOLS + [t for m in _modules() for t in m.TOOLS]
+    said = _last_user_text(messages)
+    gmail_ok = bool(
+        os.environ.get("GMAIL_ADDRESS") and os.environ.get("GMAIL_APP_PASSWORD")
+    )
+    cal_ok = bool(os.environ.get("GOOGLE_CALENDAR_ICS"))
+    # If no message context is provided (e.g. inspection), still hide unconfigured tools
+    if not said:
+        return [
+            t
+            for t in all_tools
+            if (gmail_ok or t["function"]["name"] not in ("check_email", "draft_email"))
+            and (
+                cal_ok
+                or t["function"]["name"]
+                not in ("calendar_events", "add_calendar_event")
+            )
+        ]
+
+    want_desktop = bool(
+        re.search(
+            r"\b(click|type|press|key|button|menu|desktop|window|app|mouse|keyboard|focus|tab|shortcut)\b",
+            said,
+        )
+    )
+    want_browser_act = bool(
+        re.search(
+            r"\b(click|type|press|key|devtools|f12|inspect|page|tab|browser|scroll|form|login|sign in)\b",
+            said,
+        )
+    )
+    want_image = bool(
+        re.search(
+            r"\b(image|picture|photo|draw|generate|create|paint|sketch|art|logo|wallpaper|illustration|pic)\b",
+            said,
+        )
+    )
+    want_doc = bool(
+        re.search(
+            r"\b(file|doc|docx|pdf|txt|csv|json|read|document|summary|summarize|desktop|downloads|documents|notes|folder|move)\b",
+            said,
+        )
+    )
+    want_research = bool(
+        re.search(
+            r"\b(research|deep|compare|vs|versus|fact|verify|source|explain|detailed|why|latest|news|history|review|guide)\b",
+            said,
+        )
+    )
+    want_reminder = bool(
+        re.search(r"\b(remind|reminder|alarm|brief|morning|schedule|todo|task)\b", said)
+    )
+    want_memory = bool(
+        re.search(r"\b(remember|recall|forget|memory|know about me|saved|note)\b", said)
+    )
+    want_sys = bool(
+        re.search(
+            r"\b(ram|cpu|disk|memory|storage|temp|clean|startup|battery|status|slow|usage|screen|lock|sleep|shutdown|restart|brightness|volume|mute|play|pause|next|previous|clipboard)\b",
+            said,
+        )
+    )
+
+    filtered: list[dict[str, Any]] = []
+    for t in all_tools:
+        name = t["function"]["name"]
+        # Always hide unconfigured external accounts
+        if name in ("check_email", "draft_email") and not gmail_ok:
+            continue
+        if name in ("calendar_events", "add_calendar_event") and not cal_ok:
+            continue
+        # Gate heavy specialized tool groups behind intent keywords
+        if (
+            name in ("desktop_elements", "desktop_click", "desktop_type", "desktop_keys")
+            and not want_desktop
+        ):
+            continue
+        if (
+            name
+            in (
+                "browser_read",
+                "browser_click",
+                "browser_type",
+                "browser_key",
+                "browser_devtools",
+            )
+            and not want_browser_act
+        ):
+            continue
+        if name == "generate_image" and not want_image:
+            continue
+        if name == "read_document" and not want_doc:
+            continue
+        if name == "deep_research" and not want_research:
+            continue
+        if (
+            name in ("set_reminder", "list_reminders", "cancel_reminder", "morning_brief")
+            and not want_reminder
+        ):
+            continue
+        if name in ("remember", "recall", "forget") and not want_memory:
+            continue
+        if name in ("find_files", "open_file", "move_file") and not want_doc:
+            continue
+        if (
+            name
+            in (
+                "clean_temp_files",
+                "startup_apps",
+                "set_startup_app",
+                "app_usage",
+                "read_clipboard",
+            )
+            and not want_sys
+        ):
+            continue
+        filtered.append(t)
+    return filtered
 
 
 def persona(text: str) -> str:
@@ -404,7 +532,7 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
         "reasoning_effort": "none",
     }
     if tools:
-        body["tools"] = _tools()
+        body["tools"] = _tools(messages)
     try:
         r = httpx.post(f"{OMNIROUTE}/v1/chat/completions", json=body, timeout=60)
         r.raise_for_status()
@@ -425,7 +553,7 @@ def _chat_stream(messages: list[dict[str, Any]]):  # -> Generator[str, None, dic
         "max_tokens": 700,
         "reasoning_effort": "none",
         "stream": True,
-        "tools": _tools(),
+        "tools": _tools(messages),
     }
     content, calls = "", {}
     try:
