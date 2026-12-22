@@ -12,6 +12,7 @@ browser to leak data to an attacker's URL.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import time
 import webbrowser
@@ -311,7 +312,19 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             "drive.google.com",
             "maps.google.com",
         )
-        if base in safe_hosts or base.split(".")[0] in said.lower() or base in said.lower():
+        explicit_open = bool(
+            re.search(
+                r"\b(open|go to|visit|launch|search|show|browse|navigate|pull up|load|khol|kholo)\b",
+                said.lower(),
+            )
+        )
+        if (
+            base in safe_hosts
+            or any(base.endswith(f".{h}") for h in safe_hosts)
+            or base.split(".")[0] in said.lower()
+            or base in said.lower()
+            or explicit_open
+        ):
             webbrowser.open(url)
             return f"Opened {base}."
         # Not named by the user: could be injected (data exfiltration via URL).

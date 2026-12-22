@@ -322,6 +322,11 @@ def _named_by_user(host: str, said: str) -> bool:
     if any(base == h or base.endswith(f".{h}") for h in _SAFE_HOSTS):
         return True
     s = said.lower()
+    if re.search(
+        r"\b(open|go to|visit|launch|search|show|browse|navigate|pull up|load|khol|kholo)\b",
+        s,
+    ):
+        return True
     return base in s or base.split(".")[0] in s
 
 

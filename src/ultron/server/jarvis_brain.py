@@ -327,9 +327,15 @@ _GUARD = (
     "browser_click, browser_type, browser_key, browser_devtools) for clicking and typing on websites. "
     "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
     "Google Calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
+    "desktop_control (desktop_elements, desktop_click, desktop_type, desktop_keys for Windows apps), "
+    "generate_image (free image generation from a prompt), read_document (read local .txt/.md/.csv/.docx/.pdf files), "
+    "deep_research (multi-source web research with page reading), "
     "media_control, set_brightness, files (find_files, open_file, move_file), read_clipboard, lock_pc and power. "
     "Use them to actually do what the user asks, doing every step the user listed in order "
     "(e.g. 'open X and press F12' = browser_open X, then browser_devtools once). "
+    "ANTI-HALLUCINATION RULE: NEVER guess or invent facts, numbers, dates, file contents, URLs, or what is on screen. "
+    "For current info, facts you aren't 100% sure of, or comparisons, call web_search or deep_research first. "
+    "For a local file, call read_document first. If a tool returns nothing or fails, say so honestly instead of making it up. "
     "CRITICAL: NEVER call open_website or browser_open more than once for the same request. "
     "Never open multiple browsers or duplicate tabs. To search YouTube or Google, ALWAYS call open_website ONCE "
     "with the direct search URL (e.g. https://www.youtube.com/results?search_query=your+query or "
@@ -357,10 +363,12 @@ def _modules() -> tuple[Any, ...]:
     from ultron.server import (
         assistant_tools,
         browser_control,
+        desktop_control,
         pc_control,
+        power_tools,
     )
 
-    return pc_control, browser_control, assistant_tools
+    return pc_control, browser_control, desktop_control, assistant_tools, power_tools
 
 
 def _tools() -> list[dict[str, Any]]:
