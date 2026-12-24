@@ -523,6 +523,22 @@ def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
     return r.json()["choices"][0]["message"]
 
 
+class _NoBrain(httpx.ConnectError):
+    """Neither the cloud nor the local model answered; the text is for the user."""
+
+
+def _why_no_brain(exc: Exception) -> str:
+    """What the user can do about a cloud failure, with nothing from any key in it."""
+    status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 0
+    if status in (401, 403):
+        return "My AI provider didn't accept the key. Check it in cloud-keys.env and restart me."
+    if status == 429:
+        return "I've reached my AI provider's usage limit. Try again later."
+    if status >= 500:
+        return "My AI provider is overloaded right now. Try again in a moment."
+    return "I can't reach my AI brain right now. Details are in server.log."
+
+
 def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
     """One non-streamed completion: cloud combo first, local model as backup."""
     body: dict[str, Any] = {
@@ -560,7 +576,16 @@ def _chat_stream(messages: list[dict[str, Any]]):  # -> Generator[str, None, dic
         with httpx.stream(
             "POST", f"{OMNIROUTE}/v1/chat/completions", json=body, timeout=60
         ) as r:
-            r.raise_for_status()
+            try:
+                r.raise_for_status()
+            except httpx.HTTPStatusError as bad:
+                if bad.response.status_code == 400:
+                    logger.warning(
+                        "%s: %s",
+                        CLOUD_MODEL,
+                        redact(r.read().decode(errors="replace")[:400]),
+                    )
+                raise
             for line in r.iter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -583,6 +608,8 @@ def _chat_stream(messages: list[dict[str, Any]]):  # -> Generator[str, None, dic
                     )
                     fn = tc.get("function") or {}
                     slot["id"] = tc.get("id") or slot["id"]
+                    if tc.get("extra_content"):  # Gemini 3 thought_signature: goes back as is
+                        slot["extra_content"] = tc["extra_content"]
                     slot["function"]["name"] = (
                         slot["function"]["name"] or fn.get("name") or ""
                     )
@@ -595,7 +622,11 @@ def _chat_stream(messages: list[dict[str, Any]]):  # -> Generator[str, None, dic
             exc,
             LOCAL_MODEL,
         )
-        msg = _local(messages)
+        try:
+            msg = _local(messages)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.HTTPStatusError):
+            logger.warning("Local %s isn't available", LOCAL_MODEL)
+            raise _NoBrain(_why_no_brain(exc)) from exc
         if msg.get("content"):
             yield msg["content"]
         return msg
@@ -1200,7 +1231,8 @@ def jarvis_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
             yield from reply_stream(req.conversation_id, req.messages)
         except Exception as exc:
             logger.warning("Jarvis stream failed: %s", exc)
-            yield " Sorry, something went wrong there."
+            why = str(exc) if isinstance(exc, _NoBrain) else ""
+            yield f" {why or 'Sorry, something went wrong there.'}"
 
     return StreamingResponse(
         body(),

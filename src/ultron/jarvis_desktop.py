@@ -291,7 +291,8 @@ class Mouth:
     def say(self, text: str) -> None:
         text = re.sub(r"https?://", "", text, flags=re.I)
         text = re.sub(r"\bwww\.", "", text, flags=re.I)
-        if re.search(r"[a-z0-9]", text, re.I):
+        # A letter or digit in any script: Hindi/Devanagari or other non-Latin replies were dropped.
+        if re.search(r"[^\W_]", text):
             self.q.put((self.gen, text))
 
     def stop(self) -> None:
@@ -1135,6 +1136,10 @@ class JarvisApp:
         threading.Thread(target=self._boot, daemon=True, name="jarvis-boot").start()
         self.icon.run_detached()  # tray runs in the background; the widget needs the main thread
         Widget(self).run()
+        if self.done:
+            # Flush logs and exit cleanly without Windows native-thread teardown crashes.
+            logging.shutdown()
+            os._exit(0)
 
 
 def main() -> None:

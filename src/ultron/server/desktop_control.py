@@ -223,7 +223,8 @@ def type_text(text: str) -> None:
         for flags in (0x0004, 0x0004 | 0x0002):  # KEYEVENTF_UNICODE (+ KEYUP)
             inp = INPUT(type=1, u=_U(ki=KEYBDINPUT(0, ord(ch), flags, 0, None)))
             _user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-        time.sleep(0.005)
+        # Windows 11 Notepad reads these late: at 5 ms letters repeated and went missing.
+        time.sleep(0.02)
 
 
 # -- UI Automation -----------------------------------------------------------------
