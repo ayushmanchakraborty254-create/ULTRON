@@ -708,8 +708,48 @@ EDGE = next(
 )
 
 
+_LAST_HUD_OPEN = 0.0
+_HUD_LOCK = threading.Lock()
+
+
+def _focus_existing_hud() -> bool:
+    """If an Ultron HUD app window is already open, bring it to the front."""
+    if os.name != "nt":
+        return False
+    user32 = ctypes.windll.user32
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def each(hwnd: int, _lparam: int) -> bool:
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n > 0:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                if buf.value.strip() == "Ultron":
+                    found.append(hwnd)
+                    return False
+        return True
+
+    user32.EnumWindows(each, 0)
+    if not found:
+        return False
+    hwnd = found[0]
+    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    user32.SetForegroundWindow(hwnd)
+    return True
+
+
 def open_hud() -> None:
-    """Open the HUD in its own app window (no tabs, no address bar) once the web server is up."""
+    """Open the HUD in its own app window (no tabs, no address bar) once the web server is up.
+    Focuses the existing HUD window instead of opening duplicates."""
+    global _LAST_HUD_OPEN
+    with _HUD_LOCK:
+        if time.monotonic() - _LAST_HUD_OPEN < 5.0:
+            return
+        _LAST_HUD_OPEN = time.monotonic()
+    if _focus_existing_hud():
+        return
 
     def go():
         # Wait for Ultron's own HUD. Another app (e.g. a different vite site) may hold
@@ -723,6 +763,8 @@ def open_hud() -> None:
                 url = f"http://localhost:{port}/jarvis"
                 break
             time.sleep(1)
+        if _focus_existing_hud():
+            return
         if EDGE:  # fixed exe paths, arg lists, no shell (semgrep false positive)
             subprocess.Popen(
                 [str(EDGE), f"--app={url}", "--window-size=1280,820"],  # nosemgrep
