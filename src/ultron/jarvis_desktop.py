@@ -510,6 +510,7 @@ class Ears:
             hotwords="Ultron",
             initial_prompt="Ultron. Hey Ultron. Ultron, what's the time? Ultron, open YouTube.",
             vad_filter=True,
+            vad_parameters={"threshold": 0.35, "min_silence_duration_ms": 400},
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
@@ -578,9 +579,9 @@ class Ears:
             if mouth.speaking:
                 loud = level > max(noise * 3.5, 160)
             elif follow:
-                loud = level > max(noise * 2.4, 80)
+                loud = level > max(noise * 2.0, 60)
             else:
-                loud = level > max(noise * 3.0, 110)
+                loud = level > max(noise * 2.5, 85)
             if follow and loud:
                 self.app.set_state("hearing")
                 self._hear(stream, stt, [*pre, chunk], noise, wake_word=False)
@@ -594,11 +595,11 @@ class Ears:
                     frames.append(c)
                     lv = float(np.sqrt(np.mean(c.astype(np.float32) ** 2)))
                     peak = max(peak, lv)
-                    quiet = quiet + 1 if lv < max(noise * 1.8, 80) else 0
+                    quiet = quiet + 1 if lv < max(noise * 1.6, 55) else 0
                 audio = np.concatenate([*pre, *frames]).astype(np.float32) / 32768.0
                 peak_amp = float(np.max(np.abs(audio)))
-                if peak_amp > 0.005:
-                    audio = audio * min(12.0, 0.7 / peak_amp)
+                if peak_amp > 0.003:
+                    audio = audio * min(24.0, 0.78 / peak_amp)
                 audio = np.concatenate(
                     [audio, np.zeros(SR // 4, np.float32)]
                 )  # Whisper mishears clipped endings
@@ -629,7 +630,7 @@ class Ears:
             chunk = stream.read(CHUNK)[0][:, 0]
             frames.append(chunk)
             if float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) > max(
-                noise * 2.5, 400
+                noise * 1.8, 70
             ):
                 last_voice, voiced = time.time(), True
             if voiced and time.time() - last_voice > s["pause_s"]:
@@ -643,10 +644,9 @@ class Ears:
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
         peak_amp = float(np.max(np.abs(audio)))
         if peak_amp > 0.003:
-            audio = audio * min(20.0, 0.75 / peak_amp)
+            audio = audio * min(24.0, 0.78 / peak_amp)
         self.app.set_state("thinking")
-        # beam 5 + the words Ultron hears most: as fast as greedy here, fewer mishearings
-        # ("bug boundary"). For more accuracy set JARVIS_DESKTOP_STT=small (about 4x slower on CPU).
+        # beam 3 + softer VAD threshold so whispered/soft speech isn't stripped out.
         segs, _ = stt.transcribe(
             audio,
             language="en",
@@ -655,6 +655,7 @@ class Ears:
             condition_on_previous_text=False,
             no_speech_threshold=0.5,
             vad_filter=True,
+            vad_parameters={"threshold": 0.35, "min_silence_duration_ms": 500},
             initial_prompt=_STT_HINTS,
         )
         text = " ".join(seg.text for seg in segs).strip()
