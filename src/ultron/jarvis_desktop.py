@@ -502,7 +502,7 @@ class Ears:
         segs, _ = wake.transcribe(
             audio,
             language="en",
-            beam_size=1,
+            beam_size=3,
             temperature=0.0,
             condition_on_previous_text=False,
             no_speech_threshold=0.5,
