@@ -57,10 +57,11 @@ _DEFAULTS = {
     "voice": "",  # "" = Ultron voice
     "wake_threshold": 0.5,
     "follow_up_s": 8,
-    "pause_s": 0.65,
+    "pause_s": 0.9,
 }
 _HALLUCINATION = re.compile(
-    r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
+    r"^\W*(thank you|thanks for watching|you|bye|\.+|okay|okay[,. ]*done|okay[,. ]*for sure|thank you[,. ]*my pleasure|my pleasure|you'?re welcome)\W*$",
+    re.I,
 )
 _STOP = re.compile(
     r"\b(stop|stop it|stop talking|be quiet|quiet|shut up|cancel|enough|never mind|hold on|pause|ruko|bas|chup)\b",
@@ -566,9 +567,20 @@ class Ears:
             level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
             # Wake-once session: once "Ultron" is said, follow-up commands work without
             # repeating the wake word until the user asks Ultron to sleep/stand by.
-            follow = not mouth.speaking and self.app.conversing
+            # Brief 0.8 s post-speech cooldown prevents Ultron's speaker tail from re-triggering itself.
+            follow = (
+                not mouth.speaking
+                and time.time() - mouth.last_spoke > 0.8
+                and self.app.conversing
+            )
             # While Ultron talks its own voice reaches the mic, so only a much louder voice counts.
-            loud = level > max(noise * (3.5 if mouth.speaking else 3), 120)
+            # When listening in follow mode, use a gentler threshold so whispers/soft speech trigger.
+            if mouth.speaking:
+                loud = level > max(noise * 3.5, 160)
+            elif follow:
+                loud = level > max(noise * 2.4, 80)
+            else:
+                loud = level > max(noise * 3.0, 110)
             if follow and loud:
                 self.app.set_state("hearing")
                 self._hear(stream, stt, [*pre, chunk], noise, wake_word=False)
@@ -630,8 +642,8 @@ class Ears:
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
         peak_amp = float(np.max(np.abs(audio)))
-        if peak_amp > 0.005:
-            audio = audio * min(12.0, 0.7 / peak_amp)
+        if peak_amp > 0.003:
+            audio = audio * min(20.0, 0.75 / peak_amp)
         self.app.set_state("thinking")
         # beam 5 + the words Ultron hears most: as fast as greedy here, fewer mishearings
         # ("bug boundary"). For more accuracy set JARVIS_DESKTOP_STT=small (about 4x slower on CPU).
