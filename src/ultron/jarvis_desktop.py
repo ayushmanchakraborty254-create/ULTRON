@@ -68,7 +68,7 @@ _STOP = re.compile(
     re.I,
 )
 _SLEEP = re.compile(
-    r"\b(go to sleep|sleep mode|stop listening|stand ?by|goodbye ultron|bye ultron)\b",
+    r"^\W*(now\s+)?sleep(\s+(now|mode))?\W*$|\b(go to sleep|now sleep|sleep now|sleep mode|stop listening|stand ?by|thanks?\s+(?:you\s+)?ultron|goodbye\s+ultron|bye\s+ultron)\b",
     re.I,
 )
 # ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
@@ -673,7 +673,9 @@ class Ears:
             return
         if _STOP.search(text):
             self.app.mouth.stop()
-            self.app.set_state("follow" if self.app.conversing else "idle")
+            # Also cancel any active cloud/tool reply generation if supported
+            self.app.conversing = True
+            self.app.set_state("follow")
             return
         # Instant 0.0s local fast-path for time/date (no API call, works offline too)
         low = text.lower()
