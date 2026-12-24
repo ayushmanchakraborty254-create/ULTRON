@@ -999,6 +999,47 @@ def _prefetch(conv: str, said: str) -> str | None:
     return None
 
 
+def _without_thinking(gen):  # Generator[str, None, dict] -> same
+    """Strip <think>...</think> reasoning blocks some models emit, even split across chunks."""
+    buf, inside = "", False
+    while True:
+        try:
+            item = next(gen)
+        except StopIteration as stop:
+            result = stop.value
+            break
+        buf += item
+        while True:
+            tag = "</think>" if inside else "<think>"
+            at = buf.find(tag)
+            if at >= 0:
+                if not inside and buf[:at]:
+                    yield buf[:at]
+                buf, inside = buf[at + len(tag) :], not inside
+                continue
+            keep = next(
+                (
+                    k
+                    for k in range(min(len(tag) - 1, len(buf)), 0, -1)
+                    if tag.startswith(buf[-k:])
+                ),
+                0,
+            )
+            if not inside and len(buf) > keep:
+                yield buf[: len(buf) - keep]
+            buf = buf[len(buf) - keep :]
+            break
+    if buf and not inside:
+        yield buf
+    return result
+
+
+def _thought_out(text: str) -> str:
+    """Return reply without <think>...</think> reasoning, even if only </think> arrived."""
+    text = re.sub(r"<think>.*?(?:</think>|$)", "", text, flags=re.S)
+    return text.split("</think>")[-1].lstrip()
+
+
 def reply_stream(conv: str, messages: list[dict[str, Any]]):
     """Answer the conversation, yielding text as it is generated."""
     messages = [
@@ -1059,7 +1100,9 @@ def reply_stream(conv: str, messages: list[dict[str, Any]]):
     for _ in range(
         12
     ):  # bounded tool rounds (the model often does one click per round)
-        gen = _chat_stream(convo)
+        gen = _without_thinking(
+            _chat_stream(convo)
+        )  # strip <think> before tool-call hold-back
         buf, live, muted = "", False, False
         while True:
             try:
@@ -1087,7 +1130,7 @@ def reply_stream(conv: str, messages: list[dict[str, Any]]):
                 live = True
                 yield (" " if shown else "") + buf.lstrip()
                 shown = True
-        content = msg.get("content") or ""
+        content = _thought_out(msg.get("content") or "")
         calls = msg.get("tool_calls") or _text_tool_calls(content)
         if not calls:
             text = content.strip()

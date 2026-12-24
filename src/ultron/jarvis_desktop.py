@@ -72,7 +72,11 @@ _WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", r
 _WAKE_ANY = re.compile(
     r"\b" + _ULTRON + r"\b", re.I
 )  # detection: "Ultron" anywhere in the burst
-_STT_HINTS = "Ultron, stop, cancel, open YouTube, search, browser, Chrome, play, pause, close, weather, time, reminder, Gmail, calendar, files, volume, brightness."
+_STT_HINTS = (
+    "Ultron, stop, cancel, open YouTube, open Flipkart, open Amazon, open Netflix, "
+    "open Spotify, open Chrome, search Google, generate an image, deep research, "
+    "read document, read my screen, weather, time, reminder, files, volume, brightness."
+)
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -494,7 +498,10 @@ class Ears:
         segs, _ = wake.transcribe(
             audio,
             language="en",
-            beam_size=3,
+            beam_size=1,
+            temperature=0.0,
+            condition_on_previous_text=False,
+            no_speech_threshold=0.5,
             hotwords="Ultron",
             initial_prompt="Ultron. Hey Ultron. Ultron, what's the time? Ultron, open YouTube.",
             vad_filter=True,
@@ -629,7 +636,10 @@ class Ears:
         segs, _ = stt.transcribe(
             audio,
             language="en",
-            beam_size=5,
+            beam_size=3,
+            temperature=0.0,
+            condition_on_previous_text=False,
+            no_speech_threshold=0.5,
             vad_filter=True,
             initial_prompt=_STT_HINTS,
         )
