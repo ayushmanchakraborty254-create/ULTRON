@@ -397,38 +397,94 @@ def calendar_events(day: str | None = "today", days: int = 1) -> list[dict[str, 
 # -- screen ------------------------------------------------------------------------
 
 
+def _window_context() -> tuple[str, list[str]]:
+    """Return (active_window_title, other_visible_window_titles) from Win32."""
+    if os.name != "nt":
+        return "", []
+    user32 = ctypes.windll.user32
+    fg = user32.GetForegroundWindow()
+    active = ""
+    if fg:
+        n = user32.GetWindowTextLengthW(fg)
+        if n > 0:
+            buf = ctypes.create_unicode_buffer(n + 1)
+            user32.GetWindowTextW(fg, buf, n + 1)
+            active = buf.value.strip()
+    skip = {"Program Manager", "Windows Input Experience", "Settings", "Microsoft Text Input Application"}
+    others: list[str] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def each(hwnd: int, _lparam: int) -> bool:
+        if user32.IsWindowVisible(hwnd) and hwnd != fg:
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n > 0:
+                buf = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, buf, n + 1)
+                title = buf.value.strip()
+                if title and title not in skip and title not in others:
+                    others.append(title)
+        return True
+
+    user32.EnumWindows(each, 0)
+    return active, others[:8]
+
+
 def read_screen(question: str) -> str:
     from PIL import ImageGrab
 
+    active, others = _window_context()
+    ctx_lines = []
+    if active:
+        ctx_lines.append(f"REAL active (foreground) window title: {active}")
+    if others:
+        ctx_lines.append("Other visible open windows: " + "; ".join(others))
+    ctx = "\n".join(ctx_lines)
+
     img = ImageGrab.grab()
-    # ponytail: 896 px reads ~5 s warm on a GTX 1650 (1280 px: ~9 s); first use adds model load time.
-    img.thumbnail((896, 896))
+    # 1280 px q=85 keeps UI text and app titles sharp for the local vision model.
+    img.thumbnail((1280, 1280))
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, "JPEG", quality=70)
-    r = httpx.post(
-        f"{LOCAL_URL}/api/chat",
-        timeout=180,
-        json={
-            "model": VISION_MODEL,
-            "stream": False,
-            "think": False,
-            "keep_alive": VISION_KEEP,
-            "options": {
-                "num_ctx": 8192,
-                "num_gpu": int(os.environ.get("JARVIS_NUM_GPU", "999")),
-            },
-            "messages": [
-                {
-                    "role": "user",
-                    "content": (question or "Describe what is on this screen.")
-                    + " Answer briefly in plain English.",
-                    "images": [base64.b64encode(buf.getvalue()).decode()],
-                }
-            ],
-        },
+    img.convert("RGB").save(buf, "JPEG", quality=85)
+    prompt = (
+        (f"{ctx}\n\n" if ctx else "")
+        + (question or "Describe what is currently on this screen.")
+        + " Use the real window titles above as ground truth together with the screenshot. "
+        "Do NOT claim the user is on the desktop home screen if an app window is listed or shown. "
+        "Do NOT invent apps or websites that are not visible or listed. Answer clearly in plain English."
     )
-    r.raise_for_status()
-    return (r.json().get("message", {}).get("content") or "").strip()
+    try:
+        r = httpx.post(
+            f"{LOCAL_URL}/api/chat",
+            timeout=180,
+            json={
+                "model": VISION_MODEL,
+                "stream": False,
+                "think": False,
+                "keep_alive": VISION_KEEP,
+                "options": {
+                    "num_ctx": 8192,
+                    "num_gpu": int(os.environ.get("JARVIS_NUM_GPU", "999")),
+                },
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": prompt,
+                        "images": [base64.b64encode(buf.getvalue()).decode()],
+                    }
+                ],
+            },
+        )
+        r.raise_for_status()
+        answer = (r.json().get("message", {}).get("content") or "").strip()
+        if answer:
+            return answer
+    except Exception:
+        pass
+    # Safe factual fallback if the local vision model failed/timed out.
+    if active:
+        extra = f" Other open windows: {', '.join(others[:4])}." if others else ""
+        return f"Your active window is {active}.{extra}"
+    return "I couldn't make out the screen right now."
 
 
 # -- media / input -------------------------------------------------------------------
@@ -697,9 +753,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return _untrusted("weather, inbox, calendar and news", brief)
 
     if name == "read_screen":
-        if not _asked(
+        if said.strip() and not _asked(
             said,
-            r"\b(screen|display\w*|monitor|window|looking at|look\b|see\b|check\b|open\b|browser|page|tab|on my (pc|laptop|computer)|dekh|what('s| is) this)\b",
+            r"\b(screen|screenshot|display\w*|monitor|window|looking at|look\b|see\b|check\b|show\b|open\b|browser|page|tab|what('s| is) on|on my (pc|laptop|computer)|dekh|what('s| is) this)\b",
         ):
             return "Only look at the screen when the user asks about their screen."
         # The local model's answer goes straight to the user; the cloud model never sees it.
@@ -815,6 +871,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         }.get(action, action)
         if action not in ("sleep", "restart", "shut down"):
             return "I can sleep, restart or shut down the PC."
+        if action == "sleep" and not _asked(
+            said, r"\b(pc|laptop|computer|system|windows|machine|device)\b"
+        ):
+            return "Standing by."
         return {
             "confirm": f"I'm about to {action} the PC. Unsaved work may be lost. Say yes to {action}, or cancel.",
             "action": "power",
