@@ -66,6 +66,10 @@ _STOP = re.compile(
     r"\b(stop|stop it|stop talking|be quiet|quiet|shut up|cancel|enough|never mind|hold on|pause|ruko|bas|chup)\b",
     re.I,
 )
+_SLEEP = re.compile(
+    r"\b(go to sleep|sleep mode|stop listening|stand ?by|goodbye ultron|bye ultron)\b",
+    re.I,
+)
 # ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
 _ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul ?tron|ultra ?on|old ron|ultrón|eltron|utron|ltron|o ?tron|al ?tron)"
 _WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
@@ -560,11 +564,9 @@ class Ears:
                 self.app.set_state("paused")
                 continue
             level = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2)))
-            follow = (
-                not mouth.speaking
-                and time.time() - mouth.last_spoke < s["follow_up_s"]
-                and self.app.conversing
-            )
+            # Wake-once session: once "Ultron" is said, follow-up commands work without
+            # repeating the wake word until the user asks Ultron to sleep/stand by.
+            follow = not mouth.speaking and self.app.conversing
             # While Ultron talks its own voice reaches the mic, so only a much louder voice counts.
             loud = level > max(noise * (3.5 if mouth.speaking else 3), 120)
             if follow and loud:
@@ -651,10 +653,15 @@ class Ears:
                 self.app.mouth.say("Yes, boss?")
                 self.app.conversing = True
             return
-        if _STOP.search(text):
+        if _SLEEP.search(text):
             self.app.mouth.stop()
             self.app.conversing = False
+            self.app.mouth.say("Standing by.")
             self.app.set_state("idle")
+            return
+        if _STOP.search(text):
+            self.app.mouth.stop()
+            self.app.set_state("follow" if self.app.conversing else "idle")
             return
         # Instant 0.0s local fast-path for time/date (no API call, works offline too)
         low = text.lower()
